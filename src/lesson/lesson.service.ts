@@ -1,18 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Lesson } from './lesson.entity';
-import { Repository } from 'typeorm';
-import { v4 as uuid } from 'uuid';
+import { MongoRepository } from 'typeorm';
+import { randomUUID } from 'node:crypto';
 import { CreateLessonInput } from './lesson.input';
 
 @Injectable()
 export class LessonService {
   constructor(
-    @InjectRepository(Lesson) private lessonRepository: Repository<Lesson>,
+    @InjectRepository(Lesson) private lessonRepository: MongoRepository<Lesson>,
   ) {}
 
   async getLesson(id: string): Promise<Lesson> {
-    return this.lessonRepository.findOne({ id });
+    return this.lessonRepository.findOneBy({ id });
   }
 
   async getLessons(): Promise<Lesson[]> {
@@ -23,7 +23,7 @@ export class LessonService {
     const { name, startDate, endDate, students } = createLessonInput;
 
     const lesson = this.lessonRepository.create({
-      id: uuid(),
+      id: randomUUID(),
       name,
       startDate,
       endDate,
@@ -37,7 +37,7 @@ export class LessonService {
     lessonId: string,
     studentIds: string[],
   ): Promise<Lesson> {
-    const lesson = await this.lessonRepository.findOne({ id: lessonId });
+    const lesson = await this.lessonRepository.findOneBy({ id: lessonId });
     lesson.students = [...lesson.students, ...studentIds];
     return this.lessonRepository.save(lesson);
   }

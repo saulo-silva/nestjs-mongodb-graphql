@@ -1,5 +1,5 @@
 import { ObjectType, Field, ID } from '@nestjs/graphql';
-import { StudentType } from 'src/student/student.type';
+import { StudentType } from '../student/student.type';
 
 @ObjectType('Lesson')
 export class LessonType {
