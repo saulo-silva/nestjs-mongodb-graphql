@@ -34,6 +34,19 @@
 $ npm install
 ```
 
+## Tela e segurança
+
+1. `cp .env.example .env` e preencha `ADMIN_PASSWORD` e `JWT_SECRET`.
+2. Suba o MongoDB e rode `npm run start:dev`.
+3. Abra http://localhost:3000.
+
+Todo o GraphQL exige login (cookie de sessão de 1 hora). Há limite de tentativas,
+headers de segurança e validação de entrada.
+
+O front é Svelte 5 + Vite (`client/`), compilado para `public/` antes do `start`.
+Para recarga instantânea, rode `npm run dev:web` junto com `npm run start:dev`. Há um único usuário administrador,
+definido no `.env`; o logout apaga o cookie, mas não revoga o token no servidor.
+
 ## Running the app
 
 ```bash
