@@ -1,18 +1,19 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { v4 as uuid } from 'uuid';
-import { Repository } from 'typeorm';
+import { randomUUID } from 'node:crypto';
+import { MongoRepository } from 'typeorm';
 import { CreateStudentInput } from './create-student.input';
 import { Student } from './student.entity';
 
 @Injectable()
 export class StudentService {
   constructor(
-    @InjectRepository(Student) private studentRepository: Repository<Student>,
+    @InjectRepository(Student)
+    private studentRepository: MongoRepository<Student>,
   ) {}
 
   async getStudent(id: string): Promise<Student> {
-    return this.studentRepository.findOne({ id });
+    return this.studentRepository.findOneBy({ id });
   }
 
   async getStudents(): Promise<Student[]> {
@@ -25,7 +26,7 @@ export class StudentService {
     const { firstName, lastName } = createStudentInput;
 
     const student = this.studentRepository.create({
-      id: uuid(),
+      id: randomUUID(),
       firstName,
       lastName,
     });
