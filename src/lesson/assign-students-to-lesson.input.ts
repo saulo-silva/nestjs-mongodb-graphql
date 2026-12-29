@@ -1,5 +1,5 @@
 import { InputType, Field, ID } from '@nestjs/graphql';
-import { IsUUID } from 'class-validator';
+import { IsUUID, ArrayMaxSize } from 'class-validator';
 
 @InputType()
 export class AssignStudentsToLessonInput {
@@ -8,6 +8,7 @@ export class AssignStudentsToLessonInput {
   lessonId: string;
 
   @IsUUID('4', { each: true })
+  @ArrayMaxSize(200)
   @Field(type => [ID])
   studentIds: string[];
 }
