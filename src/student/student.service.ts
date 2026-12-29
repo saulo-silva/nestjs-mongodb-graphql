@@ -43,7 +43,13 @@ export class StudentService {
     });
 
     await this.studentRepository.save(student);
-    await this.enroll(student.id, enrollIn);
+    if (!(await this.enroll(student.id, enrollIn))) {
+      // Desfaz o cadastro, para uma nova tentativa não duplicar o aluno.
+      await this.deleteStudent(student.id);
+      throw new BadRequestException(
+        'Uma das aulas foi arquivada ou excluída. O aluno não foi cadastrado.',
+      );
+    }
     return student;
   }
 
@@ -67,7 +73,11 @@ export class StudentService {
         { $pull: { students: id } as never },
       );
     }
-    await this.enroll(id, enrollIn);
+    if (!(await this.enroll(id, enrollIn))) {
+      throw new BadRequestException(
+        'Uma das aulas foi arquivada ou excluída. As outras alterações foram salvas.',
+      );
+    }
     return this.studentRepository.create({ id, firstName, lastName });
   }
 
@@ -100,12 +110,17 @@ export class StudentService {
     }
   }
 
-  private async enroll(studentId: string, lessonIds: string[]): Promise<void> {
-    if (!lessonIds.length) return;
-    await this.lessonRepository.updateMany(
+  // false se alguma aula foi arquivada ou excluída depois de assertLessonsOpen.
+  private async enroll(
+    studentId: string,
+    lessonIds: string[],
+  ): Promise<boolean> {
+    if (!lessonIds.length) return true;
+    const { matchedCount } = await this.lessonRepository.updateMany(
       { id: { $in: lessonIds }, archived: { $ne: true } },
       { $addToSet: { students: studentId } as never },
     );
+    return matchedCount === new Set(lessonIds).size;
   }
 
   async getManyStudents(studentIds: string[]): Promise<Student[]> {

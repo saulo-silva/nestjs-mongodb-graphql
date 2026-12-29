@@ -56,6 +56,14 @@
     }
   }
 
+  // Num segundo Escape seguido o navegador fecha sem respeitar o preventDefault acima.
+  function closed(event: Event & { currentTarget: HTMLDialogElement }) {
+    if (!form.busy && dirty) {
+      event.currentTarget.showModal();
+      confirmingDiscard = true;
+    } else form.closed(event);
+  }
+
   function submit(event: SubmitEvent) {
     event.preventDefault();
     if (form.busy) return;
@@ -64,7 +72,7 @@
   }
 </script>
 
-<dialog class="wizard" bind:this={dialog} {@attach form.open} oncancel={cancel} onclose={form.closed} aria-label={title}>
+<dialog class="wizard" bind:this={dialog} {@attach form.open} oncancel={cancel} onclose={closed} aria-label={title}>
   <aside class="wizard-rail">
     <div class="brand"><Icon name="cap" /> {title}</div>
 

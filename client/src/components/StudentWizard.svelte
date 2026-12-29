@@ -16,6 +16,8 @@
   }
   let { student, lessons, onclose, onsaved }: Props = $props();
 
+  // Limite de matrículas por operação no servidor.
+  const MAX_LESSONS = 200;
   const steps = [
     { title: 'Dados do aluno', hint: 'Nome e sobrenome' },
     { title: 'Aulas', hint: 'Escolha as matrículas' },
@@ -45,6 +47,9 @@
 
   function validate(step: number) {
     if (step === 0 && !(draft.firstName && draft.lastName)) return 'Preencha o nome e o sobrenome para continuar.';
+    if (step === 1 && Math.max(added.length, removed.length) > MAX_LESSONS) {
+      return `Altere no máximo ${MAX_LESSONS} aulas por vez.`;
+    }
   }
 
   async function save() {

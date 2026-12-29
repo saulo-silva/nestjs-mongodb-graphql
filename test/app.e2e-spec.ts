@@ -6,6 +6,8 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource, MongoRepository } from 'typeorm';
 import { AppModule } from './../src/app.module';
 import { configureApp } from './../src/app.setup';
+import { Lesson } from './../src/lesson/lesson.entity';
+import { LessonService } from './../src/lesson/lesson.service';
 import { Student } from './../src/student/student.entity';
 import { StudentService } from './../src/student/student.service';
 
@@ -157,6 +159,73 @@ describe('Segurança e tela (e2e)', () => {
     }
 
     expect(await service.getStudent(id)).toBeNull();
+  });
+
+  it('avisa quando uma aula é arquivada durante a matrícula', async () => {
+    const service = app.get(StudentService);
+    const lessons = app.get<MongoRepository<Lesson>>(
+      getRepositoryToken(Lesson),
+    );
+    const lessonService = app.get(LessonService);
+    const [open, closing] = await Promise.all(
+      ['Aberta', 'Arquivada'].map(name =>
+        lessonService.createLesson({
+          name,
+          startDate: '2027-01-01T10:00:00Z',
+          endDate: '2027-01-01T11:00:00Z',
+          students: [],
+        }),
+      ),
+    );
+    const enrolled = async () =>
+      (await lessonService.getLesson(open.id)).students;
+    const input = {
+      firstName: 'Matrícula',
+      lastName: 'e2e',
+      enrollIn: [open.id, closing.id],
+    };
+    // Outra aba arquiva a aula depois da validação, antes da matrícula.
+    const raceArchive = () => {
+      const write = lessons.updateMany.bind(lessons) as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      jest
+        .spyOn(lessons, 'updateMany')
+        .mockImplementation(async (...args: unknown[]) => {
+          await lessonService.setArchived(closing.id, true);
+          return write(...args) as never;
+        });
+    };
+
+    const before = (await service.getStudents()).length;
+    try {
+      raceArchive();
+      await expect(service.createStudent(input)).rejects.toThrow(
+        'O aluno não foi cadastrado',
+      );
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect(await service.getStudents()).toHaveLength(before);
+    expect(await enrolled()).toEqual([]);
+
+    await lessonService.setArchived(closing.id, false);
+    const { id } = await service.createStudent({ ...input, enrollIn: [] });
+    try {
+      raceArchive();
+      await expect(
+        service.updateStudent({
+          ...input,
+          id,
+          lastName: 'Nova',
+          unenrollFrom: [],
+        }),
+      ).rejects.toThrow('As outras alterações foram salvas');
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect((await service.getStudent(id)).lastName).toBe('Nova');
+    expect(await enrolled()).toEqual([id]);
   });
 
   it('valida matrículas, sem duplicar nem sobrescrever', async () => {
