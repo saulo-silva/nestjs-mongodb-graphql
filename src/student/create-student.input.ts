@@ -1,5 +1,5 @@
-import { InputType, Field } from '@nestjs/graphql';
-import { MinLength, MaxLength } from 'class-validator';
+import { InputType, Field, ID } from '@nestjs/graphql';
+import { MinLength, MaxLength, IsUUID, ArrayMaxSize } from 'class-validator';
 
 @InputType()
 export class CreateStudentInput {
@@ -12,4 +12,12 @@ export class CreateStudentInput {
   @MaxLength(100)
   @Field()
   lastName: string;
+
+  @IsUUID('4', { each: true })
+  @ArrayMaxSize(200)
+  @Field(() => [ID], {
+    defaultValue: [],
+    description: 'Aulas em que o aluno será matriculado',
+  })
+  enrollIn: string[];
 }

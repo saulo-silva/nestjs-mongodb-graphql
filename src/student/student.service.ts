@@ -31,7 +31,10 @@ export class StudentService {
   async createStudent(
     createStudentInput: CreateStudentInput,
   ): Promise<Student> {
-    const { firstName, lastName } = createStudentInput;
+    const { firstName, lastName, enrollIn } = createStudentInput;
+
+    // Antes de gravar: um erro aqui não deixa um aluno pela metade.
+    await this.assertLessonsOpen(enrollIn);
 
     const student = this.studentRepository.create({
       id: randomUUID(),
@@ -39,20 +42,32 @@ export class StudentService {
       lastName,
     });
 
-    return this.studentRepository.save(student);
+    await this.studentRepository.save(student);
+    await this.enroll(student.id, enrollIn);
+    return student;
   }
 
   async updateStudent({
     id,
     firstName,
     lastName,
+    enrollIn,
+    unenrollFrom,
   }: UpdateStudentInput): Promise<Student> {
+    await this.assertLessonsOpen(enrollIn);
     // Atômico: save() recriaria um aluno excluído durante a edição.
     const { matchedCount } = await this.studentRepository.updateOne(
       { id },
       { $set: { firstName, lastName } },
     );
     if (!matchedCount) throw new NotFoundException('Aluno não encontrado');
+    if (unenrollFrom.length) {
+      await this.lessonRepository.updateMany(
+        { id: { $in: unenrollFrom } },
+        { $pull: { students: id } as never },
+      );
+    }
+    await this.enroll(id, enrollIn);
     return this.studentRepository.create({ id, firstName, lastName });
   }
 
@@ -73,6 +88,24 @@ export class StudentService {
     if (found.length !== new Set(studentIds).size) {
       throw new BadRequestException('Aluno não encontrado');
     }
+  }
+
+  private async assertLessonsOpen(lessonIds: string[]): Promise<void> {
+    if (!lessonIds.length) return;
+    const open = await this.lessonRepository.find({
+      where: { id: { $in: lessonIds }, archived: { $ne: true } },
+    });
+    if (open.length !== new Set(lessonIds).size) {
+      throw new BadRequestException('Aula não encontrada ou arquivada');
+    }
+  }
+
+  private async enroll(studentId: string, lessonIds: string[]): Promise<void> {
+    if (!lessonIds.length) return;
+    await this.lessonRepository.updateMany(
+      { id: { $in: lessonIds }, archived: { $ne: true } },
+      { $addToSet: { students: studentId } as never },
+    );
   }
 
   async getManyStudents(studentIds: string[]): Promise<Student[]> {

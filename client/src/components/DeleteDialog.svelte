@@ -1,24 +1,18 @@
 <script lang="ts">
   import { graphql } from '../lib/api';
-  import { fullName, plural } from '../lib/format';
-  import type { DialogProps, Student } from '../lib/types';
+  import type { Deletion, DialogProps } from '../lib/types';
   import Modal from './Modal.svelte';
 
-  interface Props extends DialogProps {
-    student: Student;
-    lessonCount: number;
-  }
-  let { student, lessonCount, onclose, onsaved }: Props = $props();
+  let { title, message, mutation, id, done, onclose, onsaved }: Deletion & DialogProps = $props();
 
   async function remove() {
-    await graphql(`mutation ($id: ID!) { deleteStudent(id: $id) }`, { id: student.id });
-    await onsaved('Aluno excluído.');
+    // Lido antes do await: a prop deixa de existir se o diálogo for desmontado.
+    const doneMessage = done;
+    await graphql(`mutation ($id: ID!) { ${mutation}(id: $id) }`, { id });
+    await onsaved(doneMessage);
   }
 </script>
 
-<Modal title="Excluir aluno?" submitLabel="Excluir" danger {onclose} onsubmit={remove}>
-  <p class="muted">
-    {fullName(student)} será excluído{lessonCount ? ` e a matrícula em ${plural(lessonCount, 'aula')} será removida` : ''}.
-    Não dá para desfazer.
-  </p>
+<Modal {title} submitLabel="Excluir" danger {onclose} onsubmit={remove}>
+  <p class="muted break">{message}</p>
 </Modal>

@@ -44,3 +44,6 @@ export async function graphql<T = unknown>(query: string, variables?: object): P
   }
   return data;
 }
+
+export const setLessonArchived = (id: string, archived: boolean) =>
+  graphql(`mutation ($id: ID!, $archived: Boolean!) { setLessonArchived(id: $id, archived: $archived) { id } }`, { id, archived });

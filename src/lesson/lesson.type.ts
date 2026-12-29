@@ -15,6 +15,9 @@ export class LessonType {
   @Field()
   endDate: string;
 
+  @Field()
+  archived: boolean;
+
   @Field(type => [StudentType])
   students: string[];
 }

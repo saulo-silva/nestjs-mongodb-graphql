@@ -9,6 +9,7 @@ export interface Lesson {
   name: string;
   startDate: string;
   endDate: string;
+  archived: boolean;
   students: Student[];
 }
 
@@ -17,8 +18,17 @@ export interface DialogProps {
   onsaved: (message: string) => Promise<void>;
 }
 
+export interface Deletion {
+  title: string;
+  message: string;
+  mutation: 'deleteStudent' | 'deleteLesson';
+  id: string;
+  done: string;
+}
+
 export type Dialog =
   | { type: 'student'; student?: Student }
-  | { type: 'delete'; student: Student; lessonCount: number }
-  | { type: 'lesson' }
+  | ({ type: 'delete' } & Deletion)
+  | { type: 'lesson'; lesson?: Lesson }
+  | { type: 'archive'; lesson: Lesson }
   | { type: 'assign'; lesson: Lesson };

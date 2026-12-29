@@ -19,4 +19,8 @@ export class Lesson {
 
   @Column()
   students: string[];
+
+  // Ausente nas aulas criadas antes de existir o arquivamento.
+  @Column()
+  archived?: boolean;
 }
