@@ -1,14 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import ArchiveDialog from './components/ArchiveDialog.svelte';
   import AssignDialog from './components/AssignDialog.svelte';
   import DeleteDialog from './components/DeleteDialog.svelte';
   import Icon, { type IconName } from './components/Icon.svelte';
   import LessonCard from './components/LessonCard.svelte';
-  import LessonDialog from './components/LessonDialog.svelte';
+  import LessonWizard from './components/LessonWizard.svelte';
   import Login from './components/Login.svelte';
-  import StudentDialog from './components/StudentDialog.svelte';
-  import { graphql, hasSession, logout, whenSessionExpires } from './lib/api';
-  import { fullName, initials, matches, plural } from './lib/format';
+  import StudentWizard from './components/StudentWizard.svelte';
+  import { graphql, hasSession, logout, setLessonArchived, whenSessionExpires } from './lib/api';
+  import { fullName, initials, isPast, matches, plural } from './lib/format';
   import type { Dialog, Lesson, Student } from './lib/types';
 
   const pages = [
@@ -31,20 +32,24 @@
   let hash = $state(location.hash);
   let studentSearch = $state('');
   let lessonSearch = $state('');
+  let showArchived = $state(false);
   let toastTimer: number;
 
   const page = $derived(pages.find((p) => `#${p.id}` === hash) ?? pages[0]);
   const sorted = $derived([...lessons].sort((a, b) => Date.parse(a.startDate) - Date.parse(b.startDate)));
-  const upcoming = $derived(sorted.filter((l) => Date.parse(l.endDate) >= Date.now()).slice(0, 6));
-  const enrollments = $derived(lessons.reduce((total, l) => total + l.students.length, 0));
+  const active = $derived(sorted.filter((l) => !l.archived));
+  const archived = $derived(sorted.filter((l) => l.archived));
+  const listed = $derived(showArchived ? archived : active);
+  const upcoming = $derived(active.filter((l) => !isPast(l)).slice(0, 6));
+  const enrollments = $derived(active.reduce((total, l) => total + l.students.length, 0));
   const sortedStudents = $derived([...students].sort((a, b) => fullName(a).localeCompare(fullName(b), 'pt-BR')));
   const foundStudents = $derived(sortedStudents.filter((s) => matches(fullName(s), studentSearch)));
-  const foundLessons = $derived(sorted.filter((l) => matches(l.name, lessonSearch)));
+  const foundLessons = $derived(listed.filter((l) => matches(l.name, lessonSearch)));
 
-  // Aulas por aluno, numa única passada.
+  // Aulas ativas por aluno, numa única passada.
   const lessonCounts = $derived.by(() => {
     const counts: Record<string, number> = {};
-    for (const s of lessons.flatMap((l) => l.students)) counts[s.id] = (counts[s.id] ?? 0) + 1;
+    for (const s of active.flatMap((l) => l.students)) counts[s.id] = (counts[s.id] ?? 0) + 1;
     return counts;
   });
 
@@ -72,7 +77,7 @@
     try {
       const data = await graphql<{ students: Student[]; lessons: Lesson[] }>(`{
         students { id firstName lastName }
-        lessons { id name startDate endDate students { id firstName lastName } }
+        lessons { id name startDate endDate archived students { id firstName lastName } }
       }`);
       if (current !== latestRefresh) return;
       ({ students, lessons } = data);
@@ -93,6 +98,47 @@
   async function saved(message: string) {
     dialog = null;
     showToast(message);
+    await refresh();
+  }
+
+  function confirmStudentDeletion(student: Student) {
+    // Inclui as arquivadas: a exclusão também remove essas matrículas.
+    const count = lessons.filter((l) => l.students.some((s) => s.id === student.id)).length;
+    const enrolled = count ? ` e a matrícula em ${plural(count, 'aula')} será removida` : '';
+    dialog = {
+      type: 'delete',
+      title: 'Excluir aluno?',
+      message: `${fullName(student)} será excluído${enrolled}. Não dá para desfazer.`,
+      mutation: 'deleteStudent',
+      id: student.id,
+      done: 'Aluno excluído.',
+    };
+  }
+
+  function confirmLessonDeletion(lesson: Lesson) {
+    const count = lesson.students.length;
+    const enrolled = count ? ` junto com ${plural(count, 'matrícula')}` : '';
+    const hint = lesson.archived ? '' : ' Para só tirar da lista, prefira arquivar.';
+    dialog = {
+      type: 'delete',
+      title: 'Excluir aula?',
+      message: `“${lesson.name}” será excluída${enrolled}. Não dá para desfazer.${hint}`,
+      mutation: 'deleteLesson',
+      id: lesson.id,
+      done: 'Aula excluída.',
+    };
+  }
+
+  // Sem confirmação: restaurar não remove nada e pode ser desfeito arquivando.
+  async function restore(lesson: Lesson) {
+    try {
+      await setLessonArchived(lesson.id, false);
+    } catch (failure) {
+      // Com a sessão expirada, a tela de login já mostra o motivo.
+      if (loggedIn) showToast((failure as Error).message);
+      return;
+    }
+    showToast('Aula restaurada.');
     await refresh();
   }
 
@@ -134,7 +180,14 @@
 {#snippet cards(list: Lesson[], emptyMessage: string)}
   <div class="cards">
     {#each list as lesson (lesson.id)}
-      <LessonCard {lesson} onassign={() => (dialog = { type: 'assign', lesson })} />
+      <LessonCard
+        {lesson}
+        onassign={() => (dialog = { type: 'assign', lesson })}
+        onedit={() => (dialog = { type: 'lesson', lesson })}
+        onarchive={() => (dialog = { type: 'archive', lesson })}
+        onrestore={() => restore(lesson)}
+        ondelete={() => confirmLessonDeletion(lesson)}
+      />
     {:else}
       <p class="empty">{emptyMessage}</p>
     {/each}
@@ -179,7 +232,7 @@
       {:else if page.id === 'inicio'}
         <div class="stats">
           {@render stat(students.length, 'Alunos', 'users', 'blue')}
-          {@render stat(lessons.length, 'Aulas', 'book', 'violet')}
+          {@render stat(active.length, 'Aulas', 'book', 'violet')}
           {@render stat(enrollments, 'Matrículas', 'cap', 'green')}
         </div>
         <h2 class="section-title">Próximas aulas</h2>
@@ -197,7 +250,7 @@
                 <button type="button" class="btn icon-only" title="Editar" aria-label="Editar {fullName(student)}"
                   onclick={() => (dialog = { type: 'student', student })}><Icon name="edit" /></button>
                 <button type="button" class="btn icon-only delete" title="Excluir" aria-label="Excluir {fullName(student)}"
-                  onclick={() => (dialog = { type: 'delete', student, lessonCount: count })}><Icon name="trash" /></button>
+                  onclick={() => confirmStudentDeletion(student)}><Icon name="trash" /></button>
               </div>
             </div>
           {:else}
@@ -205,18 +258,29 @@
           {/each}
         </div>
       {:else}
-        <input class="search" type="search" placeholder="Buscar aula" aria-label="Buscar aula" bind:value={lessonSearch} />
-        {@render cards(foundLessons, lessons.length ? 'Nenhuma aula encontrada.' : 'Nenhuma aula criada ainda.')}
+        <div class="filters">
+          <input class="search" type="search" placeholder="Buscar aula" aria-label="Buscar aula" bind:value={lessonSearch} />
+          <div class="segmented" role="group" aria-label="Situação das aulas">
+            <button type="button" aria-pressed={!showArchived} onclick={() => (showArchived = false)}>Ativas ({active.length})</button>
+            <button type="button" aria-pressed={showArchived} onclick={() => (showArchived = true)}>Arquivadas ({archived.length})</button>
+          </div>
+        </div>
+        {@render cards(
+          foundLessons,
+          listed.length ? 'Nenhuma aula encontrada.' : showArchived ? 'Nenhuma aula arquivada.' : 'Nenhuma aula ativa. Crie uma no botão “Aula”.',
+        )}
       {/if}
     </main>
   </div>
 
   {#if dialog?.type === 'student'}
-    <StudentDialog student={dialog.student} onclose={close} onsaved={saved} />
+    <StudentWizard student={dialog.student} lessons={active} onclose={close} onsaved={saved} />
   {:else if dialog?.type === 'delete'}
-    <DeleteDialog student={dialog.student} lessonCount={dialog.lessonCount} onclose={close} onsaved={saved} />
+    <DeleteDialog {...dialog} onclose={close} onsaved={saved} />
   {:else if dialog?.type === 'lesson'}
-    <LessonDialog onclose={close} onsaved={saved} />
+    <LessonWizard lesson={dialog.lesson} students={sortedStudents} onclose={close} onsaved={saved} />
+  {:else if dialog?.type === 'archive'}
+    <ArchiveDialog lesson={dialog.lesson} onclose={close} onsaved={saved} />
   {:else if dialog?.type === 'assign'}
     <AssignDialog lesson={dialog.lesson} {students} onclose={close} onsaved={saved} />
   {/if}

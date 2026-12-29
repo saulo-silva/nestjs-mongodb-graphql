@@ -6,6 +6,8 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource, MongoRepository } from 'typeorm';
 import { AppModule } from './../src/app.module';
 import { configureApp } from './../src/app.setup';
+import { Lesson } from './../src/lesson/lesson.entity';
+import { LessonService } from './../src/lesson/lesson.service';
 import { Student } from './../src/student/student.entity';
 import { StudentService } from './../src/student/student.service';
 
@@ -127,6 +129,7 @@ describe('Segurança e tela (e2e)', () => {
     const { id } = await service.createStudent({
       firstName: 'Corrida',
       lastName: 'e2e',
+      enrollIn: [],
     });
 
     // Outra aba exclui o aluno imediatamente antes de a edição ser gravada.
@@ -143,13 +146,86 @@ describe('Segurança e tela (e2e)', () => {
     }
     try {
       await service
-        .updateStudent({ id, firstName: 'Corrida', lastName: 'Nova' })
+        .updateStudent({
+          id,
+          firstName: 'Corrida',
+          lastName: 'Nova',
+          enrollIn: [],
+          unenrollFrom: [],
+        })
         .catch(() => undefined);
     } finally {
       jest.restoreAllMocks();
     }
 
     expect(await service.getStudent(id)).toBeNull();
+  });
+
+  it('avisa quando uma aula é arquivada durante a matrícula', async () => {
+    const service = app.get(StudentService);
+    const lessons = app.get<MongoRepository<Lesson>>(
+      getRepositoryToken(Lesson),
+    );
+    const lessonService = app.get(LessonService);
+    const [open, closing] = await Promise.all(
+      ['Aberta', 'Arquivada'].map(name =>
+        lessonService.createLesson({
+          name,
+          startDate: '2027-01-01T10:00:00Z',
+          endDate: '2027-01-01T11:00:00Z',
+          students: [],
+        }),
+      ),
+    );
+    const enrolled = async () =>
+      (await lessonService.getLesson(open.id)).students;
+    const input = {
+      firstName: 'Matrícula',
+      lastName: 'e2e',
+      enrollIn: [open.id, closing.id],
+    };
+    // Outra aba arquiva a aula depois da validação, antes da matrícula.
+    const raceArchive = () => {
+      const write = lessons.updateMany.bind(lessons) as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      jest
+        .spyOn(lessons, 'updateMany')
+        .mockImplementation(async (...args: unknown[]) => {
+          await lessonService.setArchived(closing.id, true);
+          return write(...args) as never;
+        });
+    };
+
+    const before = (await service.getStudents()).length;
+    try {
+      raceArchive();
+      await expect(service.createStudent(input)).rejects.toThrow(
+        'O aluno não foi cadastrado',
+      );
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect(await service.getStudents()).toHaveLength(before);
+    expect(await enrolled()).toEqual([]);
+
+    await lessonService.setArchived(closing.id, false);
+    const { id } = await service.createStudent({ ...input, enrollIn: [] });
+    try {
+      raceArchive();
+      await expect(
+        service.updateStudent({
+          ...input,
+          id,
+          lastName: 'Nova',
+          unenrollFrom: [],
+        }),
+      ).rejects.toThrow('As outras alterações foram salvas');
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect((await service.getStudent(id)).lastName).toBe('Nova');
+    expect(await enrolled()).toEqual([id]);
   });
 
   it('valida matrículas, sem duplicar nem sobrescrever', async () => {
@@ -196,6 +272,128 @@ describe('Segurança e tela (e2e)', () => {
     );
     expect(after.data.lesson.students.map(s => s.id).sort()).toEqual(
       [first, second, third].sort(),
+    );
+  });
+
+  it('edita, arquiva e exclui uma aula, preservando as matrículas', async () => {
+    const agent = await session();
+    const gql = async (query: string) =>
+      (await agent.post('/graphql').send({ query })).body;
+    const dates =
+      'startDate: "2027-01-01T10:00:00Z", endDate: "2027-01-01T11:00:00Z"';
+    const { id } = (
+      await gql(
+        `mutation { createLesson(createLessonInput: { name: "Antiga", ${dates} }) { id } }`,
+      )
+    ).data.createLesson;
+    const createStudent = (lessonId: string) =>
+      gql(
+        `mutation { createStudent(createStudentInput: { firstName: "Wizard", lastName: "e2e", enrollIn: ["${lessonId}"] }) { id } }`,
+      );
+    const archive = (archived: boolean) =>
+      gql(
+        `mutation { setLessonArchived(id: "${id}", archived: ${archived}) { archived } }`,
+      );
+
+    const student = (await createStudent(id)).data.createStudent;
+    const updated = await gql(
+      `mutation { updateLesson(updateLessonInput: { id: "${id}", name: "Nova", ${dates} }) { name archived students { id } } }`,
+    );
+    expect(updated.data.updateLesson).toEqual({
+      name: 'Nova',
+      archived: false,
+      students: [{ id: student.id }],
+    });
+
+    expect((await archive(true)).data.setLessonArchived.archived).toBe(true);
+    const before = (await gql('{ students { id } }')).data.students.length;
+    expect((await createStudent(id)).errors[0].message).toBe(
+      'Aula não encontrada ou arquivada',
+    );
+    // A matrícula recusada não deixa um aluno pela metade.
+    expect((await gql('{ students { id } }')).data.students).toHaveLength(
+      before,
+    );
+    const assigned = await gql(
+      `mutation { assignStudentsToLesson(assignStudentsToLessonInput: { lessonId: "${id}", studentIds: ["${student.id}"] }) { id } }`,
+    );
+    expect(assigned.errors[0].message).toBe(
+      'Aula arquivada não aceita matrículas',
+    );
+    expect((await archive(false)).data.setLessonArchived.archived).toBe(false);
+
+    const remove = () => gql(`mutation { deleteLesson(id: "${id}") }`);
+    expect((await remove()).data.deleteLesson).toBe(true);
+    expect((await remove()).errors[0].message).toBe('Aula não encontrada');
+    expect((await archive(true)).errors[0].message).toBe('Aula não encontrada');
+  });
+
+  it('altera as matrículas ao editar o aluno', async () => {
+    const agent = await session();
+    const gql = async (query: string) =>
+      (await agent.post('/graphql').send({ query })).body;
+    const lesson = async (name: string): Promise<string> =>
+      (
+        await gql(
+          `mutation { createLesson(createLessonInput: { name: "${name}", startDate: "2027-01-01T10:00:00Z", endDate: "2027-01-01T11:00:00Z" }) { id } }`,
+        )
+      ).data.createLesson.id;
+    const [left, kept, joined] = await Promise.all(['A', 'B', 'C'].map(lesson));
+    const { id } = (
+      await gql(
+        `mutation { createStudent(createStudentInput: { firstName: "Troca", lastName: "e2e", enrollIn: ["${left}", "${kept}"] }) { id } }`,
+      )
+    ).data.createStudent;
+
+    await gql(
+      `mutation { updateStudent(updateStudentInput: { id: "${id}", firstName: "Troca", lastName: "e2e", enrollIn: ["${joined}"], unenrollFrom: ["${left}"] }) { id } }`,
+    );
+    const { lessons } = (await gql('{ lessons { id students { id } } }')).data;
+    const enrolled = lessons
+      .filter(l => l.students.some(s => s.id === id))
+      .map(l => l.id);
+    expect(enrolled.sort()).toEqual([kept, joined].sort());
+  });
+
+  it('altera os alunos ao editar a aula', async () => {
+    const agent = await session();
+    const gql = async (query: string) =>
+      (await agent.post('/graphql').send({ query })).body;
+    const student = async (name: string): Promise<string> =>
+      (
+        await gql(
+          `mutation { createStudent(createStudentInput: { firstName: "${name}", lastName: "e2e" }) { id } }`,
+        )
+      ).data.createStudent.id;
+    const [left, kept, joined] = await Promise.all(
+      ['A', 'B', 'C'].map(student),
+    );
+    const dates =
+      'startDate: "2027-01-01T10:00:00Z", endDate: "2027-04-01T11:00:00Z"';
+    const { id } = (
+      await gql(
+        `mutation { createLesson(createLessonInput: { name: "Troca", ${dates}, students: ["${left}", "${kept}"] }) { id } }`,
+      )
+    ).data.createLesson;
+    const update = (name: string, enroll: string) =>
+      gql(
+        `mutation { updateLesson(updateLessonInput: { id: "${id}", name: "${name}", ${dates}, enroll: ["${enroll}"], unenroll: ["${left}"] }) { students { id } } }`,
+      );
+
+    const refused = await update(
+      'Recusada',
+      '00000000-0000-4000-8000-000000000000',
+    );
+    expect(refused.errors[0].message).toBe('Aluno não encontrado');
+    const untouched = await gql(
+      `{ lesson(id: "${id}") { name students { id } } }`,
+    );
+    expect(untouched.data.lesson.name).toBe('Troca');
+    expect(untouched.data.lesson.students).toHaveLength(2);
+
+    const updated = await update('Troca', joined);
+    expect(updated.data.updateLesson.students.map(s => s.id).sort()).toEqual(
+      [kept, joined].sort(),
     );
   });
 
