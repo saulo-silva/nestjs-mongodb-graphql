@@ -30,6 +30,8 @@ import { isProduction } from './env';
           playground: false,
           graphiql: !production,
           includeStacktraceInErrorResponses: !production,
+          // Sem isto, as sugestões "Did you mean" revelam o schema sem login.
+          hideSchemaDetailsFromClientErrors: production,
           csrfPrevention: true,
         };
       },

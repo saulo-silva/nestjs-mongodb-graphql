@@ -10,9 +10,18 @@ const post = (url: string, body?: unknown) =>
     body: JSON.stringify(body),
   });
 
-export const hasSession = async () => (await fetch('/auth/me')).ok;
+export async function hasSession(): Promise<boolean> {
+  const response = await fetch('/auth/me');
+  if (response.status === 401) return false;
+  if (!response.ok) throw new Error('Não foi possível verificar a sessão.');
+  return true;
+}
 
-export const logout = () => post('/auth/logout');
+// O cookie é HttpOnly: só o servidor o apaga, então uma falha aqui mantém a sessão.
+export async function logout() {
+  const response = await post('/auth/logout');
+  if (!response.ok) throw new Error('Não foi possível encerrar a sessão.');
+}
 
 export async function login(username: string, password: string) {
   const response = await post('/auth/login', { username, password });

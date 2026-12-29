@@ -47,10 +47,13 @@ export class StudentService {
     firstName,
     lastName,
   }: UpdateStudentInput): Promise<Student> {
-    const student = await this.getStudent(id);
-    if (!student) throw new NotFoundException('Aluno não encontrado');
-    Object.assign(student, { firstName, lastName });
-    return this.studentRepository.save(student);
+    // Atômico: save() recriaria um aluno excluído durante a edição.
+    const { matchedCount } = await this.studentRepository.updateOne(
+      { id },
+      { $set: { firstName, lastName } },
+    );
+    if (!matchedCount) throw new NotFoundException('Aluno não encontrado');
+    return this.studentRepository.create({ id, firstName, lastName });
   }
 
   async deleteStudent(id: string): Promise<boolean> {

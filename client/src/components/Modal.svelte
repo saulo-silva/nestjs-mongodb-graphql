@@ -18,6 +18,17 @@
 
   const open = (dialog: HTMLDialogElement) => dialog.showModal();
 
+  // Durante o envio o diálogo não fecha: a operação não pode mais ser cancelada.
+  function cancel(event: Event) {
+    if (busy) event.preventDefault();
+  }
+
+  // O navegador pode ignorar o preventDefault acima num segundo Escape seguido.
+  function closed(event: Event & { currentTarget: HTMLDialogElement }) {
+    if (busy) event.currentTarget.showModal();
+    else onclose();
+  }
+
   async function submit(event: SubmitEvent) {
     event.preventDefault();
     busy = true;
@@ -32,13 +43,13 @@
   }
 </script>
 
-<dialog {@attach open} {onclose} aria-labelledby={headingId}>
+<dialog {@attach open} oncancel={cancel} onclose={closed} aria-labelledby={headingId}>
   <form onsubmit={submit}>
     <h2 id={headingId}>{title}</h2>
     {@render children()}
     <p class="error" role="alert">{error}</p>
     <footer>
-      <button type="button" class="btn" onclick={onclose}>Cancelar</button>
+      <button type="button" class="btn" disabled={busy} onclick={onclose}>Cancelar</button>
       <button class={['btn primary', { danger }]} disabled={busy || disabled}>{submitLabel}</button>
     </footer>
   </form>

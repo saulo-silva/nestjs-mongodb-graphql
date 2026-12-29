@@ -1,9 +1,13 @@
+import { jest } from '@jest/globals';
 import { Test } from '@nestjs/testing';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import { DataSource } from 'typeorm';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource, MongoRepository } from 'typeorm';
 import { AppModule } from './../src/app.module';
 import { configureApp } from './../src/app.setup';
+import { Student } from './../src/student/student.entity';
+import { StudentService } from './../src/student/student.service';
 
 // Banco separado: os testes não tocam nos dados de desenvolvimento.
 Object.assign(process.env, {
@@ -12,6 +16,15 @@ Object.assign(process.env, {
   JWT_SECRET: 'segredo-somente-para-testes-0123456789',
   MONGODB_URI: 'mongodb://127.0.0.1/school_e2e',
 });
+
+async function createApp(): Promise<NestExpressApplication> {
+  const moduleFixture = await Test.createTestingModule({
+    imports: [AppModule],
+  }).compile();
+  const app = moduleFixture.createNestApplication<NestExpressApplication>();
+  configureApp(app);
+  return app.init();
+}
 
 describe('Segurança e tela (e2e)', () => {
   let app: NestExpressApplication;
@@ -32,12 +45,7 @@ describe('Segurança e tela (e2e)', () => {
   };
 
   beforeAll(async () => {
-    const moduleFixture = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-    app = moduleFixture.createNestApplication<NestExpressApplication>();
-    configureApp(app);
-    await app.init();
+    app = await createApp();
   });
 
   afterAll(async () => {
@@ -111,6 +119,39 @@ describe('Segurança e tela (e2e)', () => {
     expect(missing.errors[0].message).toBe('Aluno não encontrado');
   });
 
+  it('não recria um aluno excluído durante a edição', async () => {
+    const service = app.get(StudentService);
+    const repository = app.get<MongoRepository<Student>>(
+      getRepositoryToken(Student),
+    );
+    const { id } = await service.createStudent({
+      firstName: 'Corrida',
+      lastName: 'e2e',
+    });
+
+    // Outra aba exclui o aluno imediatamente antes de a edição ser gravada.
+    for (const method of ['save', 'updateOne'] as const) {
+      const write = repository[method].bind(repository) as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      jest
+        .spyOn(repository, method)
+        .mockImplementation(async (...args: unknown[]) => {
+          await repository.deleteOne({ id });
+          return write(...args) as never;
+        });
+    }
+    try {
+      await service
+        .updateStudent({ id, firstName: 'Corrida', lastName: 'Nova' })
+        .catch(() => undefined);
+    } finally {
+      jest.restoreAllMocks();
+    }
+
+    expect(await service.getStudent(id)).toBeNull();
+  });
+
   it('valida matrículas, sem duplicar nem sobrescrever', async () => {
     const agent = await session();
     const gql = async (query: string) =>
@@ -164,5 +205,60 @@ describe('Segurança e tela (e2e)', () => {
       status = (await login('errada')).status;
     }
     expect(status).toBe(429);
+  });
+});
+
+describe('Configuração de produção (e2e)', () => {
+  const original = { ...process.env };
+  let app: NestExpressApplication;
+
+  beforeAll(async () => {
+    Object.assign(process.env, { NODE_ENV: 'production', TRUST_PROXY: '1' });
+    app = await createApp();
+  });
+
+  afterAll(async () => {
+    process.env = original;
+    await app.close();
+  });
+
+  const login = (ip: string, password = 'senha-de-teste-123') =>
+    request(app.getHttpServer())
+      .post('/auth/login')
+      .set('X-Forwarded-For', ip)
+      .send({ username: 'tester', password });
+
+  it('limita o login por cliente, não por proxy', async () => {
+    for (let i = 0; i < 10; i++) await login('203.0.113.1', 'errada');
+    await login('203.0.113.1').expect(429);
+    await login('203.0.113.2').expect(204);
+  });
+
+  it('não sugere nomes do schema a quem não fez login', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/graphql')
+      .send({ query: '{ studens { id } }' })
+      .expect(400);
+    expect(res.text).toContain('studens');
+    expect(res.text).not.toContain('Did you mean');
+  });
+
+  it.each([
+    ['ADMIN_USER', 'outro-usuario'],
+    ['ADMIN_PASSWORD', 'outra-senha-de-teste'],
+  ])('encerra as sessões ao trocar %s', async (name, value) => {
+    const res = await login('203.0.113.3').expect(204);
+    const cookie = res.headers['set-cookie'][0].split(';')[0];
+    const me = () =>
+      request(app.getHttpServer()).get('/auth/me').set('Cookie', cookie);
+    await me().expect(200);
+
+    const previous = process.env[name];
+    process.env[name] = value;
+    try {
+      await me().expect(401);
+    } finally {
+      process.env[name] = previous;
+    }
   });
 });

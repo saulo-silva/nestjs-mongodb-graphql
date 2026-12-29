@@ -8,18 +8,17 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { createHash, timingSafeEqual } from 'node:crypto';
 import type { CookieOptions, Response } from 'express';
 import { isProduction } from '../env';
-import { authConfig, SESSION_COOKIE, SESSION_SECONDS } from './auth.config';
+import {
+  authConfig,
+  credentialFingerprint,
+  safeEqual,
+  SESSION_COOKIE,
+  SESSION_SECONDS,
+} from './auth.config';
 import { LoginInput } from './login.input';
 import { Public } from './public.decorator';
-
-// Compara hashes de tamanho fixo em tempo constante.
-function safeEqual(a: string, b: string): boolean {
-  const hash = (value: string) => createHash('sha256').update(value).digest();
-  return timingSafeEqual(hash(a), hash(b));
-}
 
 const cookieOptions = (): CookieOptions => ({
   httpOnly: true,
@@ -46,7 +45,10 @@ export class AuthController {
       throw new UnauthorizedException('Usuário ou senha inválidos');
     }
 
-    const token = await this.jwtService.signAsync({ sub: config.user });
+    const token = await this.jwtService.signAsync({
+      sub: config.user,
+      cred: credentialFingerprint(),
+    });
     response.cookie(SESSION_COOKIE, token, {
       ...cookieOptions(),
       maxAge: SESSION_SECONDS * 1000,

@@ -22,6 +22,10 @@
   let notice = $state('');
   let students = $state<Student[]>([]);
   let lessons = $state<Lesson[]>([]);
+  // Sem uma carga bem-sucedida, listas vazias não significam escola vazia.
+  let loaded = $state(false);
+  let loadError = $state('');
+  let latestRefresh = 0;
   let dialog = $state<Dialog | null>(null);
   let toast = $state('');
   let hash = $state(location.hash);
@@ -56,16 +60,27 @@
     dialog = null;
     students = [];
     lessons = [];
+    loaded = false;
+    loadError = '';
+    latestRefresh++;
   }
 
   async function refresh() {
+    // Só a atualização mais recente vale: respostas podem chegar fora de ordem.
+    const current = ++latestRefresh;
+    loadError = '';
     try {
-      ({ students, lessons } = await graphql<{ students: Student[]; lessons: Lesson[] }>(`{
+      const data = await graphql<{ students: Student[]; lessons: Lesson[] }>(`{
         students { id firstName lastName }
         lessons { id name startDate endDate students { id firstName lastName } }
-      }`));
+      }`);
+      if (current !== latestRefresh) return;
+      ({ students, lessons } = data);
+      loaded = true;
     } catch (failure) {
-      showToast((failure as Error).message);
+      if (current !== latestRefresh) return;
+      loadError = (failure as Error).message;
+      if (loaded) showToast(`Não foi possível atualizar a lista: ${loadError}`);
     }
   }
 
@@ -82,8 +97,12 @@
   }
 
   async function signOut() {
-    await logout();
-    leave();
+    try {
+      await logout();
+      leave();
+    } catch {
+      showToast('Não foi possível sair. Você continua conectado; tente de novo.');
+    }
   }
 
   const close = () => (dialog = null);
@@ -94,8 +113,12 @@
   });
 
   onMount(async () => {
-    if (await hasSession()) await enter();
-    else loggedIn = false;
+    try {
+      if (await hasSession()) await enter();
+      else loggedIn = false;
+    } catch {
+      leave('Não foi possível conectar ao servidor. Tente novamente.');
+    }
   });
 </script>
 
@@ -144,7 +167,16 @@
         </div>
       </header>
 
-      {#if page.id === 'inicio'}
+      {#if !loaded}
+        <div class="panel empty">
+          {#if loadError}
+            <p role="alert">Não foi possível carregar os dados. {loadError}</p>
+            <button type="button" class="btn" onclick={refresh}>Tentar de novo</button>
+          {:else}
+            <p>Carregando…</p>
+          {/if}
+        </div>
+      {:else if page.id === 'inicio'}
         <div class="stats">
           {@render stat(students.length, 'Alunos', 'users', 'blue')}
           {@render stat(lessons.length, 'Aulas', 'book', 'violet')}

@@ -9,7 +9,11 @@ import { GqlExecutionContext } from '@nestjs/graphql';
 import { JwtService } from '@nestjs/jwt';
 import { parseCookie } from 'cookie';
 import type { Request } from 'express';
-import { SESSION_COOKIE } from './auth.config';
+import {
+  credentialFingerprint,
+  safeEqual,
+  SESSION_COOKIE,
+} from './auth.config';
 import { IS_PUBLIC } from './public.decorator';
 
 // Guard global: tudo exige sessão, exceto o que for marcado com @Public().
@@ -36,7 +40,13 @@ export class AuthGuard implements CanActivate {
     if (!token) throw new UnauthorizedException();
 
     try {
-      await this.jwtService.verifyAsync(token, { algorithms: ['HS256'] });
+      const { cred } = await this.jwtService.verifyAsync<{ cred?: string }>(
+        token,
+        { algorithms: ['HS256'] },
+      );
+      if (!safeEqual(cred ?? '', credentialFingerprint())) {
+        throw new UnauthorizedException();
+      }
     } catch {
       throw new UnauthorizedException();
     }

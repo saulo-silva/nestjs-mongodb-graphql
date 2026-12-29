@@ -14,6 +14,8 @@
   let lastName = $state(untrack(() => student?.lastName ?? ''));
 
   async function save() {
+    // Lido antes do await: a prop deixa de existir se o diálogo for desmontado.
+    const message = student ? 'Aluno atualizado.' : 'Aluno cadastrado.';
     if (student) {
       await graphql(`mutation ($input: UpdateStudentInput!) { updateStudent(updateStudentInput: $input) { id } }`, {
         input: { id: student.id, firstName, lastName },
@@ -23,7 +25,7 @@
         input: { firstName, lastName },
       });
     }
-    await onsaved(student ? 'Aluno atualizado.' : 'Aluno cadastrado.');
+    await onsaved(message);
   }
 </script>
 
